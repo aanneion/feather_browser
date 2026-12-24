@@ -496,6 +496,11 @@ object UserScriptEngine {
                     __featherRt.menuPos = { x: x, y: y };
                     button.style.left = x + 'px';
                     button.style.top = y + 'px';
+                    var scale = Math.max(1, Math.min(3, window.innerWidth / 420));
+                    button.style.transform = 'scale(' + scale + ')';
+                    button.style.transformOrigin = 'bottom right';
+                    list.style.transform = 'scale(' + scale + ')';
+                    list.style.transformOrigin = 'bottom right';
                     var listW = Math.max(list.offsetWidth || 200, 200);
                     var listH = list.offsetHeight || 120;
                     var lx = Math.max(4, Math.min(x + 38 - listW, window.innerWidth - listW - 4));
@@ -521,7 +526,7 @@ object UserScriptEngine {
                     if (!drag) return;
                     var dx = ev.clientX - drag.startX;
                     var dy = ev.clientY - drag.startY;
-                    if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
+                    if (Math.abs(dx) + Math.abs(dy) > 14) drag.moved = true;
                     if (drag.moved) {
                       __featherRt.menuPos = { x: drag.origX + dx, y: drag.origY + dy };
                       place();

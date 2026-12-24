@@ -868,6 +868,9 @@ class FeatherUserScriptBridge(
                                     .put("session", JSONObject.NULL)
                             )
                         }
+                        if (array.length() == 0) {
+                            toast("GM_cookie: no cookies for ${Uri.parse(url).host}")
+                        }
                         deliverCookie(requestId, array.toString(), null)
                     }
                     "set" -> {

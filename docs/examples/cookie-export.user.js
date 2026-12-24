@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Cookie Export
 // @namespace    feather.examples
-// @version      1.1
+// @version      1.2
 // @description  Export this site's cookies (including HttpOnly) to clipboard or a webhook, as JSON or text
 // @match        *://*/*
 // @grant        GM_cookie
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_notification
@@ -59,13 +60,24 @@
     GM_notification({ title: 'Cookie Export', text: text });
   }
 
-  async function registerCommands() {
+  let formatCommandId = null;
+
+  async function registerFormatCommand() {
     const format = await getFormat();
-    GM_registerMenuCommand('Export format: ' + format + ' (tap to switch)', async () => {
-      const next = (await getFormat()) === 'json' ? 'text' : 'json';
-      await GM.setValue('exportFormat', next);
-      notify('Export format set to ' + next + ' — reopen the menu to export');
-    });
+    if (formatCommandId !== null) GM_unregisterMenuCommand(formatCommandId);
+    formatCommandId = GM_registerMenuCommand(
+      'Export format: ' + format + ' (tap to switch)',
+      async () => {
+        const next = (await getFormat()) === 'json' ? 'text' : 'json';
+        await GM.setValue('exportFormat', next);
+        await registerFormatCommand();
+        notify('Export format set to ' + next);
+      }
+    );
+  }
+
+  async function registerCommands() {
+    await registerFormatCommand();
 
     GM_registerMenuCommand('Export cookies to clipboard', async () => {
       try {
