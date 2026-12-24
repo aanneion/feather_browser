@@ -395,8 +395,14 @@ object UserScriptManager {
  */
 class FeatherUserScriptBridge(
     private val webViewRef: WeakReference<WebView>,
-    private val profileIdProvider: () -> String
+    private val profileIdProvider: () -> String,
+    activityContext: Context? = null
 ) {
+    /** Current page URL, updated from the main thread (see updatePageUrl). */
+    @Volatile
+    var pageUrlSnapshot: String = ""
+
+    private val activityContextRef = WeakReference(activityContext)
     private val xhrConnections = ConcurrentHashMap<String, HttpURLConnection>()
 
     private companion object {
@@ -475,7 +481,7 @@ class FeatherUserScriptBridge(
         // Page host comes from the WebView itself, never from script input:
         // a script-supplied host would let it forge same-origin @connect.
         val nativePageHost = runCatching {
-            URL(webViewRef.get()?.url ?: "").host
+            URL(pageUrlSnapshot).host
         }.getOrDefault("")
         UserScriptManager.ioScope().launch {
             try {
@@ -596,7 +602,7 @@ class FeatherUserScriptBridge(
             runCatching {
                 val host = runCatching { URL(url).host }.getOrDefault("")
                 val pageHost = runCatching {
-                    URL(webViewRef.get()?.url ?: "").host
+                    URL(pageUrlSnapshot).host
                 }.getOrDefault("")
                 if (metadata != null &&
                     !UserScriptMatcher.connectAllows(metadata.connects, host, pageHost)
@@ -676,7 +682,7 @@ class FeatherUserScriptBridge(
         // script-supplied strings: consent for site A must not unlock the
         // cookies of site B, and a script may only touch cookies for the
         // host of the page it is running on.
-        val nativePageUrl = webViewRef.get()?.url ?: ""
+        val nativePageUrl = pageUrlSnapshot
         val pageUri = runCatching { Uri.parse(nativePageUrl) }.getOrNull()
         val pageHost = pageUri?.host?.lowercase()
         if (pageHost.isNullOrBlank()) {
@@ -699,7 +705,7 @@ class FeatherUserScriptBridge(
             performCookieAction(requestId, normalizedAction, detailsJson, targetUrl)
             return
         }
-        val activity = findActivity(webViewRef.get()?.context)
+        val activity = findActivity(activityContextRef.get())
         if (activity == null || activity.isFinishing) {
             deliverCookie(requestId, null, "No activity available for confirmation")
             return

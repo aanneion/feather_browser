@@ -885,14 +885,13 @@ fun WebViewContainer(
                             viewModel.onWebScroll(deltaY, scrollY)
                         }
                         addJavascriptInterface(FeatherMediaBridge(ctx.applicationContext, tabId), "FeatherMediaBridge")
-                        addJavascriptInterface(
-                            FeatherUserScriptBridge(
-                                java.lang.ref.WeakReference(this),
-                                profileIdProvider = { currentProfileIdRef }
-                            ),
-                            UserScriptEngine.BRIDGE_NAME
+                        val userScriptBridge = FeatherUserScriptBridge(
+                            java.lang.ref.WeakReference(this),
+                            profileIdProvider = { currentProfileIdRef },
+                            activityContext = ctx
                         )
-                        UserScriptManager.registerWebView(this)
+                        addJavascriptInterface(userScriptBridge, UserScriptEngine.BRIDGE_NAME)
+                        UserScriptManager.registerWebView(this, userScriptBridge)
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -1052,6 +1051,7 @@ fun WebViewContainer(
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
+                                UserScriptManager.updatePageUrl(view, url)
                                 url?.let {
                                     viewModel.onPageStarted(tabId, it)
                                 }
@@ -1127,6 +1127,7 @@ fun WebViewContainer(
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                 super.doUpdateVisitedHistory(view, url, isReload)
+                                UserScriptManager.updatePageUrl(view, url)
                                 url?.let {
                                     viewModel.onUrlChanged(tabId, it)
                                 }
@@ -1134,6 +1135,7 @@ fun WebViewContainer(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                UserScriptManager.updatePageUrl(view, url)
                                 // Fallback for WebViews without document-start
                                 // script support: run user scripts at page
                                 // finish (document-idle semantics).
