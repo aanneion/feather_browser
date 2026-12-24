@@ -460,10 +460,40 @@ class FeatherUserScriptBridge(
         return JSONArray(keys).toString()
     }
 
+    private fun toast(message: String) {
+        val context = UserScriptManager.contextOrNull() ?: return
+        Handler(Looper.getMainLooper()).post {
+            runCatching { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    @JavascriptInterface
+    fun setClipboard(token: String, text: String) {
+        val id = scriptId(token) ?: return
+        if (!UserScriptManager.hasGrant(id, "GM_setClipboard", "GM.setClipboard")) {
+            toast("GM_setClipboard requires @grant GM_setClipboard")
+            return
+        }
+        val context = UserScriptManager.contextOrNull() ?: return
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("user script", text)
+                )
+                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            }.onFailure { toast("Copy failed: ${it.message}") }
+        }
+    }
+
     @JavascriptInterface
     fun notify(token: String, title: String, text: String) {
         val id = scriptId(token) ?: return
-        if (!UserScriptManager.hasGrant(id, "GM_notification", "GM.notification")) return
+        if (!UserScriptManager.hasGrant(id, "GM_notification", "GM.notification")) {
+            toast("$title: $text")
+            return
+        }
         val context = UserScriptManager.contextOrNull() ?: return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -481,7 +511,17 @@ class FeatherUserScriptBridge(
             .setSubText(scriptName)
             .setAutoCancel(true)
             .build()
+        val canNotify = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!canNotify) {
+            // Notifications would be silently dropped; surface via toast so
+            // script feedback (e.g. export results) is never invisible.
+            toast(if (title.isBlank()) text else "$title: $text")
+            return
+        }
         runCatching { manager.notify((id * 31 + title.hashCode()).toInt(), notification) }
+            .onFailure { toast(if (title.isBlank()) text else "$title: $text") }
     }
 
     @JavascriptInterface
@@ -597,20 +637,29 @@ class FeatherUserScriptBridge(
     @JavascriptInterface
     fun downloadData(token: String, base64: String, filename: String, mimeType: String) {
         val id = scriptId(token) ?: return
-        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) return
-        if (base64.length > MAX_DOWNLOAD_BASE64) return
+        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) {
+            toast("GM_download requires @grant GM_download")
+            return
+        }
+        if (base64.length > MAX_DOWNLOAD_BASE64) {
+            toast("Download too large: $filename")
+            return
+        }
         UserScriptManager.ioScope().launch {
             runCatching {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 saveDownload(bytes, filename, mimeType)
-            }
+            }.onFailure { toast("Download failed ($filename): ${it.message}") }
         }
     }
 
     @JavascriptInterface
     fun downloadUrl(token: String, url: String, filename: String) {
         val id = scriptId(token) ?: return
-        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) return
+        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) {
+            toast("GM_download requires @grant GM_download")
+            return
+        }
         val metadata = UserScriptManager.metadataFor(id)
         UserScriptManager.ioScope().launch {
             runCatching {
@@ -621,6 +670,7 @@ class FeatherUserScriptBridge(
                 if (metadata != null &&
                     !UserScriptMatcher.connectAllows(metadata.connects, host, pageHost)
                 ) {
+                    toast("Download blocked by @connect: $host")
                     return@launch
                 }
                 val connection = URL(url).openConnection() as HttpURLConnection
@@ -631,7 +681,7 @@ class FeatherUserScriptBridge(
                 val bytes = connection.inputStream.use { readCapped(it, MAX_DOWNLOAD_BYTES) }
                 connection.disconnect()
                 saveDownload(bytes, filename, mime)
-            }
+            }.onFailure { toast("Download failed ($filename): ${it.message}") }
         }
     }
 
@@ -778,7 +828,23 @@ class FeatherUserScriptBridge(
                 }.getOrElse { WebViewProfileManager.cookieManagerFor(profileIdProvider()) }
                 when (action.lowercase()) {
                     "list" -> {
-                        val header = cookieManager.getCookie(url)
+                        cookieManager.flush()
+                        var header = cookieManager.getCookie(url)
+                        if (header.isNullOrBlank()) {
+                            // Some jars only answer for the origin root.
+                            val origin = runCatching {
+                                val u = Uri.parse(url)
+                                "${u.scheme}://${u.host}/"
+                            }.getOrNull()
+                            if (origin != null && origin != url) {
+                                header = cookieManager.getCookie(origin)
+                            }
+                        }
+                        android.util.Log.i(
+                            "FeatherUserScripts",
+                            "GM_cookie list url=$url profile=${profileIdProvider()} " +
+                                "headerLength=${header?.length ?: -1}"
+                        )
                         val array = JSONArray()
                         for (cookie in UserScriptCookies.parseCookieHeader(header)) {
                             if (details.optString("name").let {

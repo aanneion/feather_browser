@@ -189,6 +189,12 @@ object UserScriptEngine {
           }
           function GM_setClipboard(text) {
             var value = String(text);
+            try {
+              // Native bridge first: navigator.clipboard is secure-context
+              // and permission limited in WebView.
+              __bridge().setClipboard(__token, value);
+              return;
+            } catch (e) {}
             if (navigator.clipboard && navigator.clipboard.writeText) {
               navigator.clipboard.writeText(value).catch(function() { __rt.copyFallback(value); });
             } else {
@@ -469,20 +475,67 @@ object UserScriptEngine {
                   button = document.createElement('div');
                   button.id = 'feather-userscript-menu-button';
                   button.textContent = '\u2699';
-                  button.style.cssText = 'position:fixed;right:12px;bottom:96px;z-index:2147483647;' +
+                  button.style.cssText = 'position:fixed;z-index:2147483647;' +
                     'width:38px;height:38px;border-radius:19px;background:rgba(24,24,28,0.88);' +
                     'color:#fff;display:flex;align-items:center;justify-content:center;' +
-                    'font:16px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.4);cursor:pointer;';
+                    'font:16px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.4);cursor:pointer;' +
+                    'touch-action:none;user-select:none;-webkit-user-select:none;';
                   var list = document.createElement('div');
                   list.id = 'feather-userscript-menu-list';
-                  list.style.cssText = 'position:fixed;right:12px;bottom:142px;z-index:2147483647;' +
-                    'background:#1f1f23;color:#fff;border-radius:10px;display:none;min-width:180px;' +
+                  list.style.cssText = 'position:fixed;z-index:2147483647;' +
+                    'background:#1f1f23;color:#fff;border-radius:10px;display:none;min-width:200px;' +
                     'font:13px sans-serif;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.5);';
                   document.documentElement.appendChild(button);
                   document.documentElement.appendChild(list);
-                  button.addEventListener('click', function() {
-                    list.style.display = list.style.display === 'none' ? 'block' : 'none';
+                  var place = function() {
+                    var pos = __featherRt.menuPos;
+                    var x = pos ? pos.x : window.innerWidth - 50;
+                    var y = pos ? pos.y : window.innerHeight - 134;
+                    x = Math.max(4, Math.min(x, window.innerWidth - 42));
+                    y = Math.max(4, Math.min(y, window.innerHeight - 42));
+                    __featherRt.menuPos = { x: x, y: y };
+                    button.style.left = x + 'px';
+                    button.style.top = y + 'px';
+                    var listW = Math.max(list.offsetWidth || 200, 200);
+                    var listH = list.offsetHeight || 120;
+                    var lx = Math.max(4, Math.min(x + 38 - listW, window.innerWidth - listW - 4));
+                    var ly = y - listH - 8;
+                    if (ly < 4) ly = Math.min(y + 46, window.innerHeight - listH - 4);
+                    list.style.left = lx + 'px';
+                    list.style.top = Math.max(4, ly) + 'px';
+                  };
+                  __featherRt.placeMenu = place;
+                  place();
+                  window.addEventListener('resize', place);
+                  var drag = null;
+                  button.addEventListener('pointerdown', function(ev) {
+                    drag = {
+                      startX: ev.clientX, startY: ev.clientY,
+                      origX: __featherRt.menuPos.x, origY: __featherRt.menuPos.y,
+                      moved: false
+                    };
+                    try { button.setPointerCapture(ev.pointerId); } catch (e) {}
+                    ev.preventDefault();
                   });
+                  button.addEventListener('pointermove', function(ev) {
+                    if (!drag) return;
+                    var dx = ev.clientX - drag.startX;
+                    var dy = ev.clientY - drag.startY;
+                    if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
+                    if (drag.moved) {
+                      __featherRt.menuPos = { x: drag.origX + dx, y: drag.origY + dy };
+                      place();
+                    }
+                  });
+                  button.addEventListener('pointerup', function(ev) {
+                    var wasDrag = drag && drag.moved;
+                    drag = null;
+                    if (!wasDrag) {
+                      list.style.display = list.style.display === 'none' ? 'block' : 'none';
+                      if (list.style.display === 'block') place();
+                    }
+                  });
+                  button.addEventListener('pointercancel', function() { drag = null; });
                 }
                 var menuList = document.getElementById('feather-userscript-menu-list');
                 menuList.innerHTML = '';

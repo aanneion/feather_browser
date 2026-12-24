@@ -11,6 +11,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_notification
+// @grant        GM_setClipboard
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==
@@ -57,6 +58,23 @@
           title: 'Cookie Export',
           text: 'Export failed: ' + e,
         }),
+      });
+    } catch (e) {
+      GM_notification({ title: 'Cookie Export', text: String(e && e.message || e) });
+    }
+  });
+
+  GM_registerMenuCommand('Export cookies to clipboard', async () => {
+    try {
+      const data = await collect();
+      if (!data.cookies.length) {
+        GM_notification({ title: 'Cookie Export', text: 'No cookies for this site' });
+        return;
+      }
+      GM_setClipboard(JSON.stringify(data, null, 2));
+      GM_notification({
+        title: 'Cookie Export',
+        text: data.cookies.length + ' cookies copied to clipboard',
       });
     } catch (e) {
       GM_notification({ title: 'Cookie Export', text: String(e && e.message || e) });
