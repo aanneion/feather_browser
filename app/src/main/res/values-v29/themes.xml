@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!--
+        API 29+ overrides of the WebView themes in values/themes.xml.
+        `android:isLightTheme` exists since API 29; Chromium reads it from the
+        WebView context theme to resolve `prefers-color-scheme` (see the full
+        explanation in values/themes.xml). Below API 29 the base styles apply
+        and web content has no system dark mode to follow.
+    -->
+    <style name="Theme.Feather.Web.Light" parent="Theme.MyApplication">
+        <item name="android:isLightTheme">true</item>
+    </style>
+
+    <style name="Theme.Feather.Web.Dark" parent="Theme.MyApplication">
+        <item name="android:isLightTheme">false</item>
+    </style>
+</resources>

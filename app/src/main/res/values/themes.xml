@@ -19,11 +19,8 @@
         `android:isLightTheme` exists since API 29 and is safely ignored on older devices,
         which never had a system-wide dark mode for web content anyway.
     -->
-    <style name="Theme.Feather.Web.Light" parent="Theme.MyApplication" tools:ignore="UnusedAttribute">
-        <item name="android:isLightTheme">true</item>
-    </style>
+    <!-- Base styles for API < 29; values-v29/themes.xml adds isLightTheme. -->
+    <style name="Theme.Feather.Web.Light" parent="Theme.MyApplication" />
 
-    <style name="Theme.Feather.Web.Dark" parent="Theme.MyApplication" tools:ignore="UnusedAttribute">
-        <item name="android:isLightTheme">false</item>
-    </style>
+    <style name="Theme.Feather.Web.Dark" parent="Theme.MyApplication" />
 </resources>
