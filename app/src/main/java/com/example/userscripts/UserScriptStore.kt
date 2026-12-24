@@ -766,8 +766,16 @@ class FeatherUserScriptBridge(
             try {
                 val details = JSONObject(detailsJson)
                 val url = details.optString("url").ifBlank { pageUrl }
-                val cookieManager: CookieManager =
-                    WebViewProfileManager.cookieManagerFor(profileIdProvider())
+                // Ask the WebView which profile it actually has: that jar is
+                // authoritative even if profile assignment fell back.
+                val cookieManager: CookieManager = runCatching {
+                    val webView = webViewRef.get()
+                    if (webView != null && WebViewProfileManager.isSupported()) {
+                        androidx.webkit.WebViewCompat.getProfile(webView).cookieManager
+                    } else {
+                        WebViewProfileManager.cookieManagerFor(profileIdProvider())
+                    }
+                }.getOrElse { WebViewProfileManager.cookieManagerFor(profileIdProvider()) }
                 when (action.lowercase()) {
                     "list" -> {
                         val header = cookieManager.getCookie(url)
