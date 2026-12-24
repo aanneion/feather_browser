@@ -760,7 +760,9 @@ class FeatherUserScriptBridge(
         detailsJson: String,
         pageUrl: String
     ) {
-        UserScriptManager.ioScope().launch {
+        // CookieManager is main-thread only in practice: calling getCookie
+        // from a background thread returns null (found on device).
+        Handler(Looper.getMainLooper()).post {
             try {
                 val details = JSONObject(detailsJson)
                 val url = details.optString("url").ifBlank { pageUrl }
@@ -768,7 +770,7 @@ class FeatherUserScriptBridge(
                     WebViewProfileManager.cookieManagerFor(profileIdProvider())
                 when (action.lowercase()) {
                     "list" -> {
-                        val header = runCatching { cookieManager.getCookie(url) }.getOrNull()
+                        val header = cookieManager.getCookie(url)
                         val array = JSONArray()
                         for (cookie in UserScriptCookies.parseCookieHeader(header)) {
                             if (details.optString("name").let {
@@ -797,7 +799,7 @@ class FeatherUserScriptBridge(
                         val name = details.optString("name")
                         if (name.isBlank()) {
                             deliverCookie(requestId, null, "GM_cookie set requires a name")
-                            return@launch
+                            return@post
                         }
                         val expiration = if (details.isNull("expirationDate")) null
                         else details.optLong("expirationDate").takeIf { it > 0 }
@@ -820,7 +822,7 @@ class FeatherUserScriptBridge(
                         val name = details.optString("name")
                         if (name.isBlank()) {
                             deliverCookie(requestId, null, "GM_cookie delete requires a name")
-                            return@launch
+                            return@post
                         }
                         cookieManager.setCookie(
                             url,
