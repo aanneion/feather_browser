@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Gradle dependencies and the Gradle wrapper version, scanned from the
+  # repo root (gradle/libs.versions.toml, build.gradle.kts files).
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # Default limit (5) is exhausted by historical closed dependabot PRs
+    # counted as existing pull requests on the owner's other repos; raise
+    # so new updates can open.
+    open-pull-requests-limit: 20
+
+  # GitHub Actions workflow dependencies (.github/workflows/*.yml).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 20

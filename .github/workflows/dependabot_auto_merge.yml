@@ -1,0 +1,110 @@
+name: Dependabot auto-merge
+
+# Auto-merge dependabot patch/minor PRs once every check is green; majors
+# stay manual. Dependabot PRs target main (see dependabot.yml), and this
+# repo's plan has no branch protection, so GitHub's native auto-merge has
+# no required checks to wait for and would merge instantly — the gate
+# therefore lives here: this workflow polls the PR's check runs itself and
+# only merges when the full set (the CI build job: lint, unit tests,
+# assembleDebug) completed successfully. Its own check is excluded from
+# the poll, or it would wait on itself forever.
+#
+# Merges are performed with GITHUB_TOKEN, so they do not trigger further
+# workflow runs (e.g. Release) for that push; the bumps simply ship with
+# the next human-triggered release. That matches the content: dependabot
+# bumps are chore-class and never release on their own.
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+# A fresh push to the PR supersedes a still-waiting run.
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: auto-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    if: github.actor == 'dependabot[bot]'
+
+    steps:
+      - name: Read update type
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Hold majors for manual review
+        if: steps.metadata.outputs.update-type == 'version-update:semver-major'
+        run: echo "Major update — leaving this PR for manual review."
+
+      - name: Wait for all checks to pass
+        id: gate
+        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 3300 ))
+          stable=0
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            state="$(gh pr view "$PR_NUMBER" --json state,headRefOid -q '.state + " " + .headRefOid')"
+            if [ "$state" != "OPEN $HEAD_SHA" ]; then
+              echo "PR is no longer open at $HEAD_SHA (now: $state); stopping."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            summary="$(gh api "repos/${{ github.repository }}/commits/$HEAD_SHA/check-runs?per_page=100" --jq '
+              [ .check_runs | sort_by(.name) | group_by(.name)[] | max_by(.id)
+                | select(.name != "auto-merge") ] as $runs
+              | {
+                  total: ($runs | length),
+                  pending: ([ $runs[] | select(.status != "completed") ] | length),
+                  failed: ([ $runs[] | select(.conclusion as $c
+                    | ["failure", "cancelled", "timed_out", "action_required", "startup_failure"]
+                    | index($c)) ] | length),
+                  build_ok: ([ $runs[] | select(.name == "build" and .status == "completed"
+                    and .conclusion == "success") ] | length)
+                }
+              | "\(.total) \(.pending) \(.failed) \(.build_ok)"')"
+            read -r total pending failed build_ok <<< "$summary"
+            echo "checks: total=$total pending=$pending failed=$failed build_ok=$build_ok"
+            if [ "$failed" -gt 0 ]; then
+              echo "At least one check did not succeed; not merging."
+              exit 1
+            fi
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ] && [ "$build_ok" -eq 1 ]; then
+              stable=$(( stable + 1 ))
+              if [ "$stable" -ge 2 ]; then
+                echo "All checks green across two polls; proceeding to merge."
+                echo "proceed=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            else
+              stable=0
+            fi
+            sleep 30
+          done
+          echo "Timed out waiting for checks; not merging."
+          exit 1
+
+      - name: Merge the PR
+        if: steps.gate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr merge "$PR_NUMBER" --merge

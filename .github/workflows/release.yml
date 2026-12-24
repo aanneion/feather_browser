@@ -15,6 +15,12 @@ on:
 permissions:
   contents: write
 
+# Never publish two releases in parallel: the publish step deletes and
+# recreates its tag/release, so overlapping runs could clobber each other.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -96,6 +102,9 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Build Release APK
         env:
