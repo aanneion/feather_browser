@@ -26,6 +26,32 @@ import android.os.Looper
 @Config(sdk = [34])
 class BrowserEnhancementsUnitTest {
 
+    /**
+     * ViewModel tab operations persist through Room on a background
+     * dispatcher, so idling the main looper alone does not settle them.
+     * Poll the observable state (idling main between checks so resumed
+     * coroutines can run) until it holds or the timeout expires.
+     */
+    private fun awaitCondition(description: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Timed out waiting for: $description", condition())
+    }
+
+    /** Isolate a ViewModel test from tabs persisted by earlier tests. */
+    private fun clearTabs(vm: BrowserViewModel) {
+        // Let init finish loading profiles/tabs before clearing, so the
+        // initial load cannot resurrect tabs after the clear.
+        awaitCondition("profiles loaded") { vm.profiles.value.isNotEmpty() }
+        vm.closeAllTabs()
+        awaitCondition("tabs cleared") { vm.currentTabs.value.isEmpty() }
+    }
+
     @Test
     fun urlSanitizer_stripsTrackingParamsAndPreservesEssentialQueryAndFragment() {
         val dirty = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc123track&t=42s&utm_source=share&fbclid=IwAR99#comments"
@@ -160,22 +186,28 @@ class BrowserEnhancementsUnitTest {
     fun viewModel_sanitizesNavigatedUrlsAndSupportsReopenClosedTab() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = BrowserViewModel(app)
-        shadowOf(Looper.getMainLooper()).idle()
+        clearTabs(vm)
 
         vm.navigateTo("https://example.com/article?id=7&utm_source=twitter&fbclid=xyz")
-        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("https://example.com/article?id=7", vm.activeTabState.value?.url)
 
         val openedTabId = vm.activeTabId.value
         assertTrue(openedTabId.isNotBlank())
+        // closeTab looks the tab up in the persisted tab list.
+        awaitCondition("navigated tab persisted") {
+            vm.currentTabs.value.any { it.id == openedTabId && it.url == "https://example.com/article?id=7" }
+        }
 
         vm.closeTab(openedTabId)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(vm.recentlyClosedTabs.value.any { it.url == "https://example.com/article?id=7" })
+        awaitCondition("closed tab offered for undo") {
+            vm.recentlyClosedTabs.value.any { it.url == "https://example.com/article?id=7" }
+        }
 
         vm.reopenLastClosedTab()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("https://example.com/article?id=7", vm.activeTabState.value?.url)
+        awaitCondition("closed tab reopened") {
+            vm.activeTabState.value?.url == "https://example.com/article?id=7" &&
+                vm.activeTabId.value.isNotBlank() && vm.activeTabId.value != openedTabId
+        }
     }
 
     @Test
@@ -224,21 +256,25 @@ class BrowserEnhancementsUnitTest {
         vm.setHideCookieBanners(true)
 
         // Verify adjacent tab switching wraps cleanly across open tabs
+        clearTabs(vm)
         vm.navigateTo("https://first.example.com")
-        shadowOf(Looper.getMainLooper()).idle()
         val firstTabId = vm.activeTabId.value
+        awaitCondition("first tab persisted") {
+            vm.currentTabs.value.any { it.id == firstTabId }
+        }
 
         vm.createNewTab("https://second.example.com")
-        shadowOf(Looper.getMainLooper()).idle()
+        awaitCondition("second tab active and persisted") {
+            vm.activeTabId.value.isNotBlank() && vm.activeTabId.value != firstTabId &&
+                vm.currentTabs.value.size == 2
+        }
         val secondTabId = vm.activeTabId.value
         assertNotEquals(firstTabId, secondTabId)
 
         vm.switchAdjacentTab(next = true)
-        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(firstTabId, vm.activeTabId.value)
 
         vm.switchAdjacentTab(next = false)
-        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(secondTabId, vm.activeTabId.value)
     }
 }
