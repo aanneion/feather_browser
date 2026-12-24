@@ -504,7 +504,10 @@ object UserScriptEngine {
                     var listW = Math.max(list.offsetWidth || 200, 200);
                     var listH = list.offsetHeight || 120;
                     var lx = Math.max(4, Math.min(x + 38 - listW, window.innerWidth - listW - 4));
-                    var ly = y - listH - 8;
+                    // Scaled button visual extends above its layout box;
+                    // keep the list clear of it so the opening tap cannot
+                    // fall through onto a menu item.
+                    var ly = y - (scale - 1) * 38 - listH - 8;
                     if (ly < 4) ly = Math.min(y + 46, window.innerHeight - listH - 4);
                     list.style.left = lx + 'px';
                     list.style.top = Math.max(4, ly) + 'px';
