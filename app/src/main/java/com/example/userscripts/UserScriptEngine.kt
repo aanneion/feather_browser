@@ -16,8 +16,10 @@ data class PreparedUserScript(
  * Clean-room implementation of the public Tampermonkey GM API surface
  * (GM_* functions and the GM.* promise forms). The native side is reached
  * through the `FeatherUserScriptBridge` JavascriptInterface; every call
- * carries a per-script random token that page script cannot guess, so a web
- * page cannot use the bridge on its own.
+ * carries a per-script random token. The runtime captures the bridge object
+ * at document start so page script cannot intercept calls by shadowing the
+ * global; like all main-world userscript engines this is not an isolated
+ * world, so scripts should still only run on sites they trust.
  */
 object UserScriptEngine {
 
@@ -35,7 +37,7 @@ object UserScriptEngine {
                 '\r' -> out.append("\\r")
                 '\t' -> out.append("\\t")
                 '\b' -> out.append("\\b")
-                '' -> out.append("\\f")
+                '\u000C' -> out.append("\\f")
                 '<' -> out.append("\\u003c")
                 '>' -> out.append("\\u003e")
                 '&' -> out.append("\\u0026")
@@ -71,10 +73,16 @@ object UserScriptEngine {
 
     private fun buildScriptBlock(script: PreparedUserScript): String {
         val meta = UserScriptMetadataParser.parse(script.code)
-        val excludeSources = meta.excludes.map { "^${UserScriptMatcher.globToRegexSource(it)}$" } +
+        val excludeSources = meta.excludes.map { "^${UserScriptMatcher.globToJsRegexSource(it)}$" } +
             meta.excludeMatches.mapNotNull { UserScriptMatcher.matchPatternToRegexSource(it) }
         val matchSources = meta.matches.mapNotNull { UserScriptMatcher.matchPatternToRegexSource(it) } +
-            meta.includes.map { "^${UserScriptMatcher.globToRegexSource(it)}$" }
+            meta.includes.map { "^${UserScriptMatcher.globToJsRegexSource(it)}$" }
+
+        val declaredPositive = meta.matches.isNotEmpty() || meta.includes.isNotEmpty()
+        if (declaredPositive && matchSources.isEmpty()) {
+            // Every declared pattern was malformed: never run anywhere.
+            return "(function(){ /* userscript ${script.id}: no valid @match/@include */ })();"
+        }
 
         val resourcesJs = script.resources.entries.joinToString(",", "{", "}") { (name, mimeAndData) ->
             "${quote(name)}:{mime:${quote(mimeAndData.first)},base64:${quote(mimeAndData.second)}}"
@@ -125,7 +133,7 @@ object UserScriptEngine {
             scriptHandler: "Feather Browser",
             isIncognito: false
           };
-          function __bridge() { return window.$BRIDGE_NAME; }
+          function __bridge() { return __rt.bridge; }
           function GM_log() { try { console.log.apply(console, arguments); } catch (e) {} }
           function GM_addStyle(css) {
             var apply = function() {
@@ -198,7 +206,7 @@ object UserScriptEngine {
           var __xhrSeq = 0;
           function GM_xmlhttpRequest(details) {
             details = details || {};
-            var id = 'x' + (++__xhrSeq) + '_' + __scriptId + '_' + Date.now();
+            var id = 'x' + __rt.randomId();
             __rt.xhrCallbacks[id] = function(result, error) {
               if (error) {
                 if (details.onerror) details.onerror({ error: error, finalUrl: details.url, readyState: 4, status: 0 });
@@ -301,7 +309,7 @@ object UserScriptEngine {
           // as null because the platform does not reveal them.
           function GM_cookie(action, details, callback) {
             details = details || {};
-            var id = 'c' + (++__xhrSeq) + '_' + __scriptId + '_' + Date.now();
+            var id = 'c' + __rt.randomId();
             __rt.cookieCallbacks[id] = function(cookies, error) {
               if (typeof callback === 'function') callback(cookies, error || undefined);
             };
@@ -387,8 +395,20 @@ object UserScriptEngine {
     private val RUNTIME = """
         if (!window.__featherUserScripts) {
           var __featherRt = {
+            // Captured at document start, before page script runs, so a page
+            // shadowing window.$BRIDGE_NAME cannot intercept GM calls (and
+            // steal the per-script token) later.
+            bridge: window.$BRIDGE_NAME,
             xhrCallbacks: {},
             cookieCallbacks: {},
+            randomId: function() {
+              var bytes = new Uint8Array(12);
+              if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+              else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+              var out = '';
+              for (var j = 0; j < bytes.length; j++) out += ('0' + bytes[j].toString(16)).slice(-2);
+              return out;
+            },
             valueListeners: {},
             menuCommands: {},
             xhrDone: function(id, resultJson, errorText) {

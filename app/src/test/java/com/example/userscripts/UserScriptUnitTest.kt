@@ -96,7 +96,7 @@ class UserScriptUnitTest {
     @Test
     fun matcher_excludesWinAndNoframes() {
         val meta = UserScriptMetadataParser.parse(sample)
-        assertFalse(UserScriptMatcher.shouldRun(meta, "https://example.com/private/secret"))
+        assertFalse(UserScriptMatcher.shouldRun(meta, "https://www.example.com/private/secret"))
         assertFalse(UserScriptMatcher.shouldRun(meta, "https://ads.example.com/banner"))
         assertFalse(
             UserScriptMatcher.shouldRun(meta, "https://example.com/", isTopFrame = false)
@@ -115,7 +115,8 @@ class UserScriptUnitTest {
 
     @Test
     fun matcher_connectRules() {
-        assertTrue(UserScriptMatcher.connectAllows(emptyList(), "api.other.com", "example.com"))
+        assertFalse(UserScriptMatcher.connectAllows(emptyList(), "api.other.com", "example.com"))
+        assertTrue(UserScriptMatcher.connectAllows(emptyList(), "example.com", "example.com"))
         assertTrue(
             UserScriptMatcher.connectAllows(listOf("api.example.com"), "example.com", "example.com")
         )
@@ -186,6 +187,18 @@ class UserScriptUnitTest {
     }
 
     @Test
+    fun engine_jsRegexSourcesAreNotJvmQuoted() {
+        // JS RegExp cannot parse JVM \Q...\E quoting; generated sources must
+        // use backslash escaping instead, or @match would never match in-page.
+        val js = UserScriptEngine.buildCombinedScript(
+            listOf(PreparedUserScript(id = 3, code = sample, token = "tok"))
+        )!!
+        assertFalse(js.contains("\\Q"))
+        assertTrue(js.contains("example\\.com"))
+        assertEquals("a\\.b\\*c", UserScriptMatcher.jsEscape("a.b*c"))
+    }
+
+    @Test
     fun cookies_parseHeader() {
         assertEquals(emptyList<ParsedCookie>(), UserScriptCookies.parseCookieHeader(null))
         assertEquals(emptyList<ParsedCookie>(), UserScriptCookies.parseCookieHeader(""))
@@ -222,7 +235,7 @@ class UserScriptUnitTest {
         assertTrue(set.contains("Secure"))
         assertTrue(set.contains("HttpOnly"))
         assertTrue(set.contains("SameSite=Lax"))
-        assertTrue(set.contains("Expires=Wed, 01 Jan 2030 00:00:00 GMT"))
+        assertTrue(set.contains("Expires=Tue, 01 Jan 2030 00:00:00 GMT"))
 
         val sessionOnly = UserScriptCookies.buildSetCookie(
             name = "s", value = "v", expirationDateSeconds = 1893456000, session = true

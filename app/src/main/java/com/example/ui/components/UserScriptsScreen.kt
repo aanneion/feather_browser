@@ -279,6 +279,7 @@ fun UserScriptsScreen(
         InstallConfirmDialog(
             metadata = metadata,
             sourceUrl = sourceUrl,
+            confirmEnabled = !busy,
             onConfirm = {
                 busy = true
                 scope.launch {
@@ -446,6 +447,7 @@ private fun UserScriptRow(
 private fun InstallConfirmDialog(
     metadata: UserScriptMetadata,
     sourceUrl: String,
+    confirmEnabled: Boolean = true,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -510,7 +512,7 @@ private fun InstallConfirmDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Install") } },
+        confirmButton = { TextButton(onClick = onConfirm, enabled = confirmEnabled) { Text("Install") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

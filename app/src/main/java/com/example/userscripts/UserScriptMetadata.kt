@@ -112,6 +112,23 @@ object UserScriptMatcher {
     fun globToRegexSource(glob: String): String =
         glob.split('*').joinToString(".*") { Regex.escape(it) }
 
+    /**
+     * Regex source safe for JavaScript RegExp. Kotlin's Regex.escape emits
+     * JVM-style \Q...\E quoting, which JS does not understand, so generated
+     * page script must use this escaper instead.
+     */
+    fun jsEscape(literal: String): String {
+        val out = StringBuilder(literal.length)
+        for (ch in literal) {
+            if (ch in ".*+?^$()|[]\\{}") out.append('\\')
+            out.append(ch)
+        }
+        return out.toString()
+    }
+
+    fun globToJsRegexSource(glob: String): String =
+        glob.split('*').joinToString(".*") { jsEscape(it) }
+
     fun globMatches(glob: String, url: String): Boolean =
         runCatching { Regex("^${globToRegexSource(glob)}$").matches(url) }.getOrDefault(false)
 
@@ -144,14 +161,14 @@ object UserScriptMatcher {
             host.startsWith("*.") -> {
                 val domain = host.removePrefix("*.")
                 if (domain.isEmpty() || domain.contains('*')) return null
-                "(?:[^/]+\\.)?" + Regex.escape(domain)
+                "(?:[^/]+\\.)?" + jsEscape(domain)
             }
             host.contains('*') -> return null
-            else -> Regex.escape(host)
+            else -> jsEscape(host)
         }
         // Path may carry a query in the real URL; match-pattern paths are
         // compared against path+query, so let a trailing * absorb the rest.
-        val pathRegex = path.split('*').joinToString(".*") { Regex.escape(it) }
+        val pathRegex = path.split('*').joinToString(".*") { jsEscape(it) }
         return "^$schemeRegex://$hostRegex(?::\\d+)?$pathRegex$"
     }
 
@@ -165,12 +182,13 @@ object UserScriptMatcher {
     fun connectAllows(connects: List<String>, host: String, pageHost: String): Boolean {
         val target = host.lowercase()
         if (target == pageHost.lowercase()) return true
-        // No @connect declared: Tampermonkey asks the user; v1 allows, since
-        // installing the script is already an explicit user decision.
-        if (connects.isEmpty()) return true
+        // No @connect declared: same-origin only (checked above). Cross-origin
+        // requests must be declared so the install review can show them.
+        if (connects.isEmpty()) return false
         return connects.any { entry ->
             val allowed = entry.trim().lowercase()
                 .substringAfter("://").substringBefore('/').substringBefore(':')
+                .removePrefix("*.")
             allowed == "*" || target == allowed || target.endsWith(".$allowed")
         }
     }

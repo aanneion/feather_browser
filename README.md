@@ -126,7 +126,7 @@ install a script from a `.user.js` URL (with a review screen showing where it
 runs and what it requests), write your own in the built-in editor, toggle
 scripts individually, or turn everything off with the master switch.
 URL-installed scripts can be checked for updates from the same screen.
-Scripts are global across profiles in this version.
+Scripts are global across profiles in this version and never run in private tabs. Native-backed APIs are grant-gated: `GM_xmlhttpRequest`, `GM_download`, `GM_notification`, and `GM_cookie` only work when declared with `@grant`, and cross-origin requests additionally need a matching `@connect` entry (no `@connect` means same-origin only).
 
 Supported metadata: `@name`, `@namespace`, `@version`, `@description`,
 `@author`, `@match`, `@include`, `@exclude`, `@exclude-match`, `@connect`,
@@ -149,8 +149,9 @@ value-change listeners, `GM_addStyle`, `GM_addElement`,
 `GM.cookie(...)` promise form) talks to the active profile's native
 `CookieManager`, so `list` includes **HttpOnly** cookies that page JavaScript
 cannot see. Android only exposes `name=value` pairs, so attribute fields
-(`domain` is the page host; `path`, `secure`, `httpOnly`, `sameSite`,
-`expirationDate`, `session`) are returned as `null` rather than guessed.
+(`domain`, `path`, `secure`, `httpOnly`, `sameSite`, `expirationDate`,
+`session`) are returned as `null` rather than guessed. A script may only
+touch cookies for the site it is running on.
 `set` accepts the usual attributes and `delete` expires the cookie.
 
 Cookie access is gated twice: the script must declare `@grant GM_cookie`

@@ -47,6 +47,13 @@ object UserScriptCookies {
         expirationDateSeconds: Long? = null,
         session: Boolean = false
     ): String {
+        require(name.isNotBlank() && name.none { it in ";= \r\n\t" }) { "Invalid cookie name" }
+        require(value.none { it in ";\r\n" }) { "Invalid cookie value" }
+        require(domain == null || domain.none { it in "; \r\n\t" }) { "Invalid cookie domain" }
+        require(path == null || path.none { it in ";\r\n" }) { "Invalid cookie path" }
+        require(sameSite == null || sameSite in setOf("Lax", "Strict", "None")) {
+            "Invalid SameSite value"
+        }
         val parts = mutableListOf("$name=$value")
         if (!domain.isNullOrBlank()) parts += "Domain=$domain"
         parts += "Path=${path?.takeIf { it.isNotBlank() } ?: "/"}"
@@ -61,6 +68,9 @@ object UserScriptCookies {
 
     /** Set-Cookie string that deletes [name] (already expired). */
     fun buildDeleteCookie(name: String, domain: String? = null, path: String? = null): String {
+        require(name.isNotBlank() && name.none { it in ";= \r\n\t" }) { "Invalid cookie name" }
+        require(domain == null || domain.none { it in "; \r\n\t" }) { "Invalid cookie domain" }
+        require(path == null || path.none { it in ";\r\n" }) { "Invalid cookie path" }
         val parts = mutableListOf("$name=", "Path=${path?.takeIf { it.isNotBlank() } ?: "/"}")
         if (!domain.isNullOrBlank()) parts += "Domain=$domain"
         parts += "Expires=Thu, 01 Jan 1970 00:00:00 GMT"

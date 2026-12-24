@@ -113,12 +113,37 @@ object UserScriptManager {
 
     fun metadataFor(scriptId: Long): UserScriptMetadata? = metadataById[scriptId]
 
+    /** True when the script declared one of [names] via @grant. */
+    fun hasGrant(scriptId: Long, vararg names: String): Boolean {
+        val grants = metadataById[scriptId]?.grants ?: return false
+        if (grants.any { it.equals("none", ignoreCase = true) }) return false
+        return grants.any { grant -> names.any { grant.equals(it, ignoreCase = true) } }
+    }
+
+    private val codeHashById = ConcurrentHashMap<Long, Int>()
+
     private fun rebuild(list: List<UserScriptEntity>) {
-        val liveIds = list.map { it.id }.toSet()
-        scriptIdToToken.keys.filter { it !in liveIds }.forEach { id ->
-            scriptIdToToken.remove(id)?.let { tokenToScriptId.remove(it) }
-            metadataById.remove(id)
+        // Revoke tokens for deleted, disabled, or edited scripts and when the
+        // master switch is off, so already-loaded pages lose bridge access
+        // instead of keeping it until they navigate away.
+        val activeIds = if (_masterEnabled.value) {
+            list.filter { it.enabled }.map { it.id }.toSet()
+        } else {
+            emptySet()
         }
+        scriptIdToToken.keys.filter { id ->
+            val entity = list.firstOrNull { it.id == id }
+            id !in activeIds || entity == null ||
+                codeHashById[id] != entity.code.hashCode()
+        }.forEach { id ->
+            scriptIdToToken.remove(id)?.let { tokenToScriptId.remove(it) }
+        }
+        val liveIds = list.map { it.id }.toSet()
+        metadataById.keys.filter { it !in liveIds }.forEach {
+            metadataById.remove(it)
+            codeHashById.remove(it)
+        }
+        list.forEach { codeHashById[it.id] = it.code.hashCode() }
         list.forEach { metadataById[it.id] = UserScriptMetadataParser.parse(it.code, it.name) }
         if (!_masterEnabled.value) {
             _combinedScript.value = null
@@ -234,11 +259,20 @@ object UserScriptManager {
         var updated = 0
         for (script in _scripts.value) {
             val metadata = UserScriptMetadataParser.parse(script.code, script.name)
-            val updateUrl = metadata.updateUrl.ifBlank {
-                metadata.downloadUrl.ifBlank { script.sourceUrl }
+            val downloadUrl = metadata.downloadUrl.ifBlank { script.sourceUrl }
+            if (downloadUrl.isBlank()) continue
+            // @updateURL points at a metadata-only file used for the version
+            // check; the code itself comes from @downloadURL / install URL.
+            if (metadata.updateUrl.isNotBlank()) {
+                val metaText = runCatching { fetchText(metadata.updateUrl) }.getOrNull()
+                    ?: continue
+                val remoteVersion = UserScriptMetadataParser
+                    .parse(metaText, script.name).version
+                if (remoteVersion.isBlank() ||
+                    compareVersions(remoteVersion, metadata.version) <= 0
+                ) continue
             }
-            if (updateUrl.isBlank()) continue
-            val freshCode = runCatching { fetchText(updateUrl) }.getOrNull() ?: continue
+            val freshCode = runCatching { fetchText(downloadUrl) }.getOrNull() ?: continue
             val freshMeta = UserScriptMetadataParser.parse(freshCode, script.name)
             if (freshMeta.version.isNotBlank() &&
                 compareVersions(freshMeta.version, metadata.version) > 0
@@ -335,17 +369,17 @@ object UserScriptManager {
         }
     }
 
-    fun hasCookieConsent(scriptId: Long, origin: String): Boolean {
+    fun hasCookieConsent(scriptId: Long, profileId: String, origin: String): Boolean {
         val ctx = appContext ?: return false
         val granted = prefs(ctx).getStringSet(KEY_COOKIE_CONSENT, emptySet()) ?: emptySet()
-        return "$scriptId|$origin" in granted
+        return "$scriptId|$profileId|$origin" in granted
     }
 
-    fun recordCookieConsent(scriptId: Long, origin: String) {
+    fun recordCookieConsent(scriptId: Long, profileId: String, origin: String) {
         val ctx = appContext ?: return
         val granted = (prefs(ctx).getStringSet(KEY_COOKIE_CONSENT, emptySet()) ?: emptySet())
             .toMutableSet()
-        granted += "$scriptId|$origin"
+        granted += "$scriptId|$profileId|$origin"
         prefs(ctx).edit().putStringSet(KEY_COOKIE_CONSENT, granted).apply()
     }
 
@@ -364,6 +398,12 @@ class FeatherUserScriptBridge(
     private val profileIdProvider: () -> String
 ) {
     private val xhrConnections = ConcurrentHashMap<String, HttpURLConnection>()
+
+    private companion object {
+        const val MAX_XHR_BYTES = 16 * 1024 * 1024
+        const val MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+        const val MAX_DOWNLOAD_BASE64 = 90 * 1024 * 1024
+    }
 
     private fun scriptId(token: String): Long? = UserScriptManager.scriptIdForToken(token)
 
@@ -403,6 +443,7 @@ class FeatherUserScriptBridge(
     @JavascriptInterface
     fun notify(token: String, title: String, text: String) {
         val id = scriptId(token) ?: return
+        if (!UserScriptManager.hasGrant(id, "GM_notification", "GM.notification")) return
         val context = UserScriptManager.contextOrNull() ?: return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -424,57 +465,97 @@ class FeatherUserScriptBridge(
     }
 
     @JavascriptInterface
-    fun xhr(token: String, requestId: String, payloadJson: String, pageHost: String) {
+    fun xhr(token: String, requestId: String, payloadJson: String, @Suppress("UNUSED_PARAMETER") pageHost: String) {
         val id = scriptId(token) ?: return
+        if (!UserScriptManager.hasGrant(id, "GM_xmlhttpRequest", "GM.xmlHttpRequest")) {
+            deliverXhr(requestId, null, "GM_xmlhttpRequest requires @grant GM_xmlhttpRequest")
+            return
+        }
         val metadata = UserScriptManager.metadataFor(id)
+        // Page host comes from the WebView itself, never from script input:
+        // a script-supplied host would let it forge same-origin @connect.
+        val nativePageHost = runCatching {
+            URL(webViewRef.get()?.url ?: "").host
+        }.getOrDefault("")
         UserScriptManager.ioScope().launch {
             try {
                 val payload = JSONObject(payloadJson)
-                val url = payload.optString("url")
-                val host = runCatching { URL(url).host }.getOrDefault("")
-                if (metadata != null &&
-                    !UserScriptMatcher.connectAllows(metadata.connects, host, pageHost)
-                ) {
-                    deliverXhr(requestId, null, "Blocked by @connect: $host")
-                    return@launch
-                }
-                val connection = URL(url).openConnection() as HttpURLConnection
-                xhrConnections[requestId] = connection
-                connection.connectTimeout = 15_000
-                val timeout = payload.optInt("timeout", 0)
-                connection.readTimeout = if (timeout > 0) timeout else 30_000
-                connection.instanceFollowRedirects = true
-                connection.requestMethod = payload.optString("method", "GET")
-                val headers = payload.optJSONObject("headers")
-                if (headers != null) {
-                    for (name in headers.keys()) {
-                        connection.setRequestProperty(name, headers.optString(name))
-                    }
-                }
+                var url = payload.optString("url")
+                val method = payload.optString("method", "GET").uppercase()
                 val data = if (payload.isNull("data")) null else payload.optString("data")
-                if (data != null) {
-                    connection.doOutput = true
-                    connection.outputStream.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                var redirects = 0
+                while (true) {
+                    val host = runCatching { URL(url).host }.getOrDefault("")
+                    if (metadata != null &&
+                        !UserScriptMatcher.connectAllows(metadata.connects, host, nativePageHost)
+                    ) {
+                        deliverXhr(requestId, null, "Blocked by @connect: $host")
+                        return@launch
+                    }
+                    val connection = URL(url).openConnection() as HttpURLConnection
+                    xhrConnections[requestId] = connection
+                    connection.connectTimeout = 15_000
+                    val timeout = payload.optInt("timeout", 0)
+                    connection.readTimeout = if (timeout > 0) timeout else 30_000
+                    // Redirects are followed manually so every hop is
+                    // re-checked against @connect.
+                    connection.instanceFollowRedirects = false
+                    connection.requestMethod = method
+                    val headers = payload.optJSONObject("headers")
+                    if (headers != null) {
+                        for (name in headers.keys()) {
+                            connection.setRequestProperty(name, headers.optString(name))
+                        }
+                    }
+                    if (data != null && method != "GET" && method != "HEAD") {
+                        connection.doOutput = true
+                        connection.outputStream.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                    }
+                    val status = connection.responseCode
+                    if (status in 301..308 && status != 304) {
+                        val location = connection.getHeaderField("Location")
+                        connection.disconnect()
+                        xhrConnections.remove(requestId)
+                        if (location.isNullOrBlank() || ++redirects > 5) {
+                            deliverXhr(requestId, null, "Too many redirects")
+                            return@launch
+                        }
+                        url = URL(URL(url), location).toString()
+                        continue
+                    }
+                    val stream = if (status >= 400) connection.errorStream else connection.inputStream
+                    val bodyBytes = stream?.use { readCapped(it, MAX_XHR_BYTES) } ?: ByteArray(0)
+                    val body = String(bodyBytes, Charsets.UTF_8)
+                    val responseHeaders = connection.headerFields.entries
+                        .filter { it.key != null }
+                        .joinToString("\r\n") { (name, values) -> "$name: ${values.joinToString(", ")}" }
+                    val result = JSONObject()
+                        .put("status", status)
+                        .put("statusText", connection.responseMessage ?: "")
+                        .put("responseText", body)
+                        .put("finalUrl", url)
+                        .put("responseHeaders", responseHeaders)
+                    deliverXhr(requestId, result.toString(), null)
+                    break
                 }
-                val status = connection.responseCode
-                val stream = if (status >= 400) connection.errorStream else connection.inputStream
-                val body = stream?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
-                val responseHeaders = connection.headerFields.entries
-                    .filter { it.key != null }
-                    .joinToString("\r\n") { (name, values) -> "$name: ${values.joinToString(", ")}" }
-                val result = JSONObject()
-                    .put("status", status)
-                    .put("statusText", connection.responseMessage ?: "")
-                    .put("responseText", body)
-                    .put("finalUrl", connection.url.toString())
-                    .put("responseHeaders", responseHeaders)
-                deliverXhr(requestId, result.toString(), null)
             } catch (e: Exception) {
                 deliverXhr(requestId, null, e.message ?: e.javaClass.simpleName)
             } finally {
                 xhrConnections.remove(requestId)?.disconnect()
             }
         }
+    }
+
+    private fun readCapped(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val buffer = ByteArray(maxBytes + 1)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer, total, buffer.size - total)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) throw IllegalStateException("Response too large")
+        }
+        return buffer.copyOf(total)
     }
 
     @JavascriptInterface
@@ -495,7 +576,9 @@ class FeatherUserScriptBridge(
 
     @JavascriptInterface
     fun downloadData(token: String, base64: String, filename: String, mimeType: String) {
-        scriptId(token) ?: return
+        val id = scriptId(token) ?: return
+        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) return
+        if (base64.length > MAX_DOWNLOAD_BASE64) return
         UserScriptManager.ioScope().launch {
             runCatching {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -507,6 +590,7 @@ class FeatherUserScriptBridge(
     @JavascriptInterface
     fun downloadUrl(token: String, url: String, filename: String) {
         val id = scriptId(token) ?: return
+        if (!UserScriptManager.hasGrant(id, "GM_download", "GM.download")) return
         val metadata = UserScriptManager.metadataFor(id)
         UserScriptManager.ioScope().launch {
             runCatching {
@@ -524,7 +608,7 @@ class FeatherUserScriptBridge(
                 connection.readTimeout = 60_000
                 val mime = connection.contentType?.substringBefore(';')?.trim()
                     ?: "application/octet-stream"
-                val bytes = connection.inputStream.use { it.readBytes() }
+                val bytes = connection.inputStream.use { readCapped(it, MAX_DOWNLOAD_BYTES) }
                 connection.disconnect()
                 saveDownload(bytes, filename, mime)
             }
@@ -567,52 +651,86 @@ class FeatherUserScriptBridge(
      * session, so the page never gets them silently.
      */
     @JavascriptInterface
-    fun cookie(token: String, requestId: String, action: String, detailsJson: String, pageUrl: String) {
+    fun cookie(
+        token: String,
+        requestId: String,
+        action: String,
+        detailsJson: String,
+        @Suppress("UNUSED_PARAMETER") pageUrl: String
+    ) {
         val id = scriptId(token)
         if (id == null) {
             deliverCookie(requestId, null, "Unknown script token")
             return
         }
-        val metadata = UserScriptManager.metadataFor(id)
-        val granted = metadata?.grants?.any {
-            it.equals("GM_cookie", ignoreCase = true) || it.equals("GM.cookie", ignoreCase = true)
-        } == true
-        if (!granted) {
+        val normalizedAction = action.lowercase()
+        if (normalizedAction !in setOf("list", "set", "delete")) {
+            deliverCookie(requestId, null, "Unknown GM_cookie action")
+            return
+        }
+        if (!UserScriptManager.hasGrant(id, "GM_cookie", "GM.cookie")) {
             deliverCookie(requestId, null, "GM_cookie requires @grant GM_cookie")
             return
         }
-        val origin = runCatching {
-            val parsed = Uri.parse(pageUrl)
-            "${parsed.scheme}://${parsed.host}"
-        }.getOrDefault(pageUrl)
-        if (UserScriptManager.hasCookieConsent(id, origin)) {
-            performCookieAction(requestId, action, detailsJson, pageUrl)
+        // Origin and target are derived natively from the WebView, never from
+        // script-supplied strings: consent for site A must not unlock the
+        // cookies of site B, and a script may only touch cookies for the
+        // host of the page it is running on.
+        val nativePageUrl = webViewRef.get()?.url ?: ""
+        val pageUri = runCatching { Uri.parse(nativePageUrl) }.getOrNull()
+        val pageHost = pageUri?.host?.lowercase()
+        if (pageHost.isNullOrBlank()) {
+            deliverCookie(requestId, null, "No page origin available")
+            return
+        }
+        val details = runCatching { JSONObject(detailsJson) }.getOrNull()
+        val targetUrl = details?.optString("url")?.takeIf { it.isNotBlank() } ?: nativePageUrl
+        val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull()
+        if (targetHost != pageHost) {
+            deliverCookie(
+                requestId, null,
+                "GM_cookie is limited to the current site ($pageHost)"
+            )
+            return
+        }
+        val origin = "${pageUri.scheme}://$pageHost"
+        val profileId = profileIdProvider()
+        if (UserScriptManager.hasCookieConsent(id, profileId, origin)) {
+            performCookieAction(requestId, normalizedAction, detailsJson, targetUrl)
             return
         }
         val activity = findActivity(webViewRef.get()?.context)
-        if (activity == null) {
+        if (activity == null || activity.isFinishing) {
             deliverCookie(requestId, null, "No activity available for confirmation")
             return
         }
         Handler(Looper.getMainLooper()).post {
-            val scriptName = metadata?.name ?: "A user script"
-            android.app.AlertDialog.Builder(activity)
-                .setTitle("Allow cookie access?")
-                .setMessage(
-                    "\"$scriptName\" wants to $action cookies for $origin.\n\n" +
-                        "Cookies can include your login session. Only allow scripts you trust."
-                )
-                .setPositiveButton("Allow") { _, _ ->
-                    UserScriptManager.recordCookieConsent(id, origin)
-                    performCookieAction(requestId, action, detailsJson, pageUrl)
-                }
-                .setNegativeButton("Deny") { _, _ ->
-                    deliverCookie(requestId, null, "Cookie access denied by user")
-                }
-                .setOnCancelListener {
-                    deliverCookie(requestId, null, "Cookie access denied by user")
-                }
-                .show()
+            if (activity.isFinishing) {
+                deliverCookie(requestId, null, "No activity available for confirmation")
+                return@post
+            }
+            val scriptName = UserScriptManager.metadataFor(id)?.name ?: "A user script"
+            runCatching {
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Allow cookie access?")
+                    .setMessage(
+                        "\"$scriptName\" wants to $normalizedAction cookies for $origin.\n\n" +
+                            "Cookies can include your login session. Only allow scripts you trust."
+                    )
+                    .setPositiveButton("Allow") { _, _ ->
+                        UserScriptManager.recordCookieConsent(id, profileId, origin)
+                        performCookieAction(requestId, normalizedAction, detailsJson, targetUrl)
+                    }
+                    .setNegativeButton("Deny") { _, _ ->
+                        deliverCookie(requestId, null, "Cookie access denied by user")
+                    }
+                    .setOnCancelListener {
+                        deliverCookie(requestId, null, "Cookie access denied by user")
+                    }
+                    .show()
+            }.onFailure {
+                deliverCookie(requestId, null, "Could not show confirmation")
+            }
         }
     }
 
@@ -631,7 +749,6 @@ class FeatherUserScriptBridge(
                 when (action.lowercase()) {
                     "list" -> {
                         val header = runCatching { cookieManager.getCookie(url) }.getOrNull()
-                        val host = runCatching { Uri.parse(url).host }.getOrNull()
                         val array = JSONArray()
                         for (cookie in UserScriptCookies.parseCookieHeader(header)) {
                             if (details.optString("name").let {
@@ -645,7 +762,7 @@ class FeatherUserScriptBridge(
                                 JSONObject()
                                     .put("name", cookie.name)
                                     .put("value", cookie.value)
-                                    .put("domain", host ?: JSONObject.NULL)
+                                    .put("domain", JSONObject.NULL)
                                     .put("path", JSONObject.NULL)
                                     .put("secure", JSONObject.NULL)
                                     .put("httpOnly", JSONObject.NULL)

@@ -735,7 +735,10 @@ fun WebViewContainer(
         } catch (e: Exception) { }
     }
 
-    val combinedUserScript by UserScriptManager.combinedScript.collectAsStateWithLifecycle()
+    val collectedUserScript by UserScriptManager.combinedScript.collectAsStateWithLifecycle()
+    // User scripts never run in private tabs: their GM storage is persistent
+    // and shared, which would leak across the private boundary.
+    val combinedUserScript = if (isPrivate) null else collectedUserScript
     val currentProfileIdRef by rememberUpdatedState(effectiveProfileId)
 
     val supportsDocumentStart = remember {
@@ -1131,6 +1134,18 @@ fun WebViewContainer(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                // Fallback for WebViews without document-start
+                                // script support: run user scripts at page
+                                // finish (document-idle semantics).
+                                if (!isPrivate &&
+                                    !WebViewFeature.isFeatureSupported(
+                                        WebViewFeature.DOCUMENT_START_SCRIPT
+                                    )
+                                ) {
+                                    UserScriptManager.combinedScript.value?.let { script ->
+                                        view?.evaluateJavascript(script, null)
+                                    }
+                                }
                                 url?.let {
                                     viewModel.onPageFinished(tabId, it)
                                 }
