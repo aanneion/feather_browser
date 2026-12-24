@@ -397,6 +397,7 @@ fun BrowserScreen(
             val density = androidx.compose.ui.platform.LocalDensity.current
             val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+            val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
             val areBarsVisible = isBarsVisible || isHome || isFindInPageActive || isAddressBarEditing
 
             val effectiveTopPadding = when {
@@ -404,11 +405,20 @@ fun BrowserScreen(
                 toolbarPosition == ToolbarPosition.TOP -> if (areBarsVisible) statusBarTopDp + 56.dp else statusBarTopDp
                 else -> statusBarTopDp
             }
-            val effectiveBottomPadding = when {
+            val barBottomPadding = when {
                 toolbarPosition == ToolbarPosition.BOTTOM -> if (areBarsVisible && !isFindInPageActive) navBarBottomDp + 56.dp else 0.dp
                 toolbarPosition == ToolbarPosition.TOP -> if (areBarsVisible) navBarBottomDp + 48.dp else 0.dp
                 else -> 0.dp
             }
+            // Edge-to-edge + adjustResize does not resize Compose content, so
+            // without this the soft keyboard draws over the WebView and hides
+            // bottom-anchored page inputs (position: fixed; bottom: 0).
+            // Padding the content by the IME height shrinks the WebView
+            // viewport above the keyboard, so fixed bottom elements move up
+            // with it. The browser bottom bar itself stays in place (behind
+            // the keyboard) while typing into a page; in bottom-toolbar mode
+            // it already floats above the IME while the address bar is edited.
+            val effectiveBottomPadding = maxOf(barBottomPadding, imeBottomDp)
 
             Box(
                 modifier = Modifier
