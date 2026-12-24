@@ -668,6 +668,20 @@ fun BrowserScreen(
             )
         }
 
+        AnimatedVisibility(
+            visible = activeSheet == ActiveSheet.USER_SCRIPTS,
+            enter = fadeIn(tween(200)) + slideInVertically(tween(250)) { it / 4 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 4 }
+        ) {
+            BackHandler(enabled = true) {
+                viewModel.dismissSheet()
+            }
+            UserScriptsScreen(
+                onDismiss = { viewModel.dismissSheet() },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         // Bottom Dialogs
         if (activeSheet == ActiveSheet.PROFILES) {
             ProfileManagerDialog(
@@ -796,6 +810,7 @@ fun BrowserScreen(
             onOpenPrivacyShield = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.PRIVACY_SHIELD) },
             onOpenClearData = { showClearDataDialog = true },
             onOpenSettings = { viewModel.openSheet(ActiveSheet.SETTINGS) },
+            onOpenUserScripts = { viewModel.openSheet(ActiveSheet.USER_SCRIPTS) },
             onExitBrowser = {
                 MediaSessionManager.stopPlayback(context)
                 val activity = context as? android.app.Activity

@@ -183,3 +183,36 @@ interface DismissedShortcutDao {
     @Query("DELETE FROM dismissed_shortcuts WHERE profileId = :profileId")
     suspend fun clearDismissedShortcutsForProfile(profileId: String)
 }
+
+@Dao
+interface UserScriptDao {
+    @Query("SELECT * FROM user_scripts ORDER BY name COLLATE NOCASE ASC")
+    fun getAllScripts(): Flow<List<UserScriptEntity>>
+
+    @Query("SELECT * FROM user_scripts WHERE id = :id LIMIT 1")
+    suspend fun getScriptById(id: Long): UserScriptEntity?
+
+    @Insert
+    suspend fun insertScript(script: UserScriptEntity): Long
+
+    @Update
+    suspend fun updateScript(script: UserScriptEntity)
+
+    @Query("DELETE FROM user_scripts WHERE id = :id")
+    suspend fun deleteScriptById(id: Long)
+
+    @Query("DELETE FROM user_script_values WHERE scriptId = :scriptId")
+    suspend fun deleteValuesForScript(scriptId: Long)
+
+    @Query("SELECT jsonValue FROM user_script_values WHERE scriptId = :scriptId AND `key` = :key LIMIT 1")
+    fun getValueBlocking(scriptId: Long, key: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun setValueBlocking(value: UserScriptValueEntity)
+
+    @Query("DELETE FROM user_script_values WHERE scriptId = :scriptId AND `key` = :key")
+    fun deleteValueBlocking(scriptId: Long, key: String)
+
+    @Query("SELECT `key` FROM user_script_values WHERE scriptId = :scriptId")
+    fun listValueKeysBlocking(scriptId: Long): List<String>
+}

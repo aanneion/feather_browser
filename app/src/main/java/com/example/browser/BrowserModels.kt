@@ -73,7 +73,8 @@ enum class ActiveSheet {
     CLEAR_DATA,
     NEW_PROFILE_DIALOG,
     EDIT_BOOKMARK_DIALOG,
-    READER_MODE
+    READER_MODE,
+    USER_SCRIPTS
 }
 
 enum class ContextMenuType {

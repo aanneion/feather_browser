@@ -5,6 +5,7 @@ import android.system.Os
 import com.example.browser.DeviceUtils
 import com.example.media.MediaPlaybackService
 import com.example.privacy.WebViewProfileManager
+import com.example.userscripts.UserScriptManager
 import java.io.File
 
 class BrowserApplication : Application() {
@@ -26,6 +27,8 @@ class BrowserApplication : Application() {
         // before MediaPlaybackService promotes itself to foreground. On some devices a
         // foreground-service notification posted against a channel created in the same
         // instant can be dropped; pre-creating removes that race.
+        UserScriptManager.init(this)
+
         try {
             MediaPlaybackService.createNotificationChannel(this)
         } catch (e: Throwable) {

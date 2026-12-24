@@ -18,9 +18,11 @@ import com.example.data.model.*
         DownloadItem::class,
         SiteException::class,
         CustomShortcut::class,
-        DismissedShortcut::class
+        DismissedShortcut::class,
+        UserScriptEntity::class,
+        UserScriptValueEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dismissedShortcutDao(): DismissedShortcutDao
     abstract fun downloadDao(): DownloadDao
     abstract fun privacyDao(): PrivacyDao
+    abstract fun userScriptDao(): UserScriptDao
 
     companion object {
         @Volatile
@@ -54,6 +57,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_scripts` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `code` TEXT NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, `sourceUrl` TEXT NOT NULL, " +
+                        "`dependencyCache` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_script_values` (" +
+                        "`scriptId` INTEGER NOT NULL, `key` TEXT NOT NULL, " +
+                        "`jsonValue` TEXT NOT NULL, PRIMARY KEY(`scriptId`, `key`))"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -61,7 +82,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "lightweight_browser.db"
                 )
-                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

@@ -112,8 +112,53 @@ Cookie and site-storage isolation requires WebView 122+. On older WebView versio
 - 📱 **Desktop Site Mode**: Instant one-tap switcher between mobile and desktop site layouts.
 - 🔎 **In-Page Find & Highlight**: Live text search within web pages featuring match indicators and jump navigation.
 - 🌤️ **Live Local Weather Card**: Zero-permission real-time weather forecasts powered by open-meteo using privacy-respecting IP-based geolocation, complete with temperature toggle (°C/°F) and cache efficiency.
+- 📜 **User Scripts**: Tampermonkey-style userscripts (install by URL with a permission review, or write your own) with `GM_*`/`GM.*` APIs, menu commands, and a native `GM_cookie` API.
 - 💾 **Local-Only Persistence**: Fast Room database with SQLite for bookmarks and history. Zero cloud sync or telemetry.
 - ⬇️ **Native Download Manager**: Integrated download handler with file opening, progress tracking, and clean directory management.
+
+---
+
+
+## 📜 User Scripts
+
+Feather can run Tampermonkey-style userscripts. Open **Menu → User Scripts** to
+install a script from a `.user.js` URL (with a review screen showing where it
+runs and what it requests), write your own in the built-in editor, toggle
+scripts individually, or turn everything off with the master switch.
+URL-installed scripts can be checked for updates from the same screen.
+Scripts are global across profiles in this version.
+
+Supported metadata: `@name`, `@namespace`, `@version`, `@description`,
+`@author`, `@match`, `@include`, `@exclude`, `@exclude-match`, `@connect`,
+`@grant`, `@run-at` (`document-start`/`document-end`/`document-idle`),
+`@noframes`, `@require`, `@resource`, `@updateURL`, `@downloadURL`.
+`@require`/`@resource` payloads are fetched and cached at install/update
+time, not on every page load.
+
+Supported GM APIs (both `GM_*` and promise-based `GM.*` forms): `GM_info`,
+`GM_log`, `GM_getValue`/`GM_setValue`/`GM_deleteValue`/`GM_listValues` with
+value-change listeners, `GM_addStyle`, `GM_addElement`,
+`GM_xmlhttpRequest` (cross-origin, `@connect` enforced), `GM_download`,
+`GM_notification`, `GM_openInTab`, `GM_setClipboard`,
+`GM_getResourceText`/`GM_getResourceURL`, `GM_registerMenuCommand` /
+`GM_unregisterMenuCommand` (floating ⚙ menu), and `GM_cookie`.
+
+### GM_cookie
+
+`GM_cookie('list' | 'set' | 'delete', details, callback)` (or the
+`GM.cookie(...)` promise form) talks to the active profile's native
+`CookieManager`, so `list` includes **HttpOnly** cookies that page JavaScript
+cannot see. Android only exposes `name=value` pairs, so attribute fields
+(`domain` is the page host; `path`, `secure`, `httpOnly`, `sameSite`,
+`expirationDate`, `session`) are returned as `null` rather than guessed.
+`set` accepts the usual attributes and `delete` expires the cookie.
+
+Cookie access is gated twice: the script must declare `@grant GM_cookie`
+(the install review warns about it prominently), and Feather shows a native
+confirmation dialog the first time a script touches cookies on each site —
+exported cookies can carry your login session. A ready-made export script
+(file download + webhook) lives in
+[`docs/examples/cookie-export.user.js`](docs/examples/cookie-export.user.js).
 
 ---
 

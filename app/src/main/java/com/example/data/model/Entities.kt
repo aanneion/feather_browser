@@ -107,3 +107,30 @@ data class TopSiteDto(
     val title: String,
     val visitCount: Int
 )
+
+/** An installed userscript. Scripts are global across profiles in v1. */
+@Entity(tableName = "user_scripts")
+data class UserScriptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val code: String,
+    val enabled: Boolean = true,
+    /** URL the script was installed from, empty for locally written scripts. */
+    val sourceUrl: String = "",
+    /**
+     * Cached @require sources and @resource payloads, fetched at install /
+     * update time so page loads never hit the network. JSON object:
+     * {"requires":[source,...],"resources":{name:{"mime":..,"base64":..,"url":..}}}
+     */
+    val dependencyCache: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/** One GM_setValue entry, scoped to its script. Value is JSON-encoded. */
+@Entity(tableName = "user_script_values", primaryKeys = ["scriptId", "key"])
+data class UserScriptValueEntity(
+    val scriptId: Long,
+    val key: String,
+    val jsonValue: String
+)

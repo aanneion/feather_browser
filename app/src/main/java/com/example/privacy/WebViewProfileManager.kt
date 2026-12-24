@@ -249,7 +249,8 @@ object WebViewProfileManager {
         }
     }
 
-    private fun cookieManagerFor(profileId: String): CookieManager {
+    /** CookieManager bound to [profileId]'s isolated storage (default profile = process-wide). */
+    fun cookieManagerFor(profileId: String): CookieManager {
         if (isDefaultProfile(profileId) || !isSupported()) {
             return CookieManager.getInstance()
         }

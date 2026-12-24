@@ -42,13 +42,13 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migration4To6_preservesProfilesAndAddsPrivacyAndIsolationDefaults() = runBlocking {
+    fun migration4To7_preservesProfilesAndAddsPrivacyAndIsolationDefaults() = runBlocking {
         database = Room.databaseBuilder(
             context,
             AppDatabase::class.java,
             "feather_migration_test.db"
         )
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -66,6 +66,20 @@ class AppDatabaseMigrationTest {
         assertTrue("New WebRTC leak shield default must be enabled", profile.webRtcProtectionEnabled)
         assertEquals("", profile.proxyUrl)
         assertEquals(false, profile.requireDeviceAuth)
+
+        // v7 adds the userscript tables; a script + GM value round-trip.
+        val dao = database!!.userScriptDao()
+        val scriptId = dao.insertScript(
+            com.example.data.model.UserScriptEntity(name = "Test", code = "// ==UserScript==")
+        )
+        assertEquals("Test", dao.getScriptById(scriptId)?.name)
+        dao.setValueBlocking(
+            com.example.data.model.UserScriptValueEntity(scriptId, "k", "\"v\"")
+        )
+        assertEquals("\"v\"", dao.getValueBlocking(scriptId, "k"))
+        assertEquals(listOf("k"), dao.listValueKeysBlocking(scriptId))
+        dao.deleteValueBlocking(scriptId, "k")
+        assertEquals(null, dao.getValueBlocking(scriptId, "k"))
     }
 
     private fun createVersion4Database(file: File) {

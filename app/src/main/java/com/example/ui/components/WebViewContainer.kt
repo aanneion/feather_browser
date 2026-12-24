@@ -46,6 +46,10 @@ import androidx.webkit.WebViewCompat
 import com.example.browser.ContextMenuData
 import com.example.browser.ContextMenuType
 import com.example.browser.HttpsMode
+import com.example.userscripts.FeatherUserScriptBridge
+import com.example.userscripts.UserScriptEngine
+import com.example.userscripts.UserScriptManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -108,7 +112,8 @@ private fun installDocumentStartScripts(
     customUserAgent: String?,
     fingerprintSeed: Long,
     webRtcProtectionEnabled: Boolean,
-    isPrivate: Boolean
+    isPrivate: Boolean,
+    userScript: String? = null
 ) {
     val oldHandlers = documentStartHandlers[webView]?.toList().orEmpty()
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -144,6 +149,11 @@ private fun installDocumentStartScripts(
         enableWebRtcProtection = webRtcProtectionEnabled,
         spoofNavigatorIdentity = shouldSpoofNavigator
     ) to setOf("*")
+    // User scripts run in every profile (global in v1) and in private tabs
+    // only when the user installed them; matching happens inside the script.
+    if (!userScript.isNullOrBlank()) {
+        scripts += userScript to setOf("*")
+    }
     val handlers = mutableListOf<ScriptHandler>()
     try {
         scripts.forEach { (script, origins) ->
@@ -725,6 +735,9 @@ fun WebViewContainer(
         } catch (e: Exception) { }
     }
 
+    val combinedUserScript by UserScriptManager.combinedScript.collectAsStateWithLifecycle()
+    val currentProfileIdRef by rememberUpdatedState(effectiveProfileId)
+
     val supportsDocumentStart = remember {
         try { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) } catch (t: Throwable) { false }
     }
@@ -744,7 +757,8 @@ fun WebViewContainer(
         effectiveCustomUserAgent,
         effectiveFingerprintSeed,
         effectiveWebRtcProtection,
-        isPrivate
+        isPrivate,
+        combinedUserScript
     ) {
         val webView = webViewRef ?: return@LaunchedEffect
         if (supportsDocumentStart) {
@@ -759,7 +773,8 @@ fun WebViewContainer(
                 customUserAgent = effectiveCustomUserAgent,
                 fingerprintSeed = effectiveFingerprintSeed,
                 webRtcProtectionEnabled = effectiveWebRtcProtection,
-                isPrivate = isPrivate
+                isPrivate = isPrivate,
+                userScript = combinedUserScript
             )
         }
         val currentUrl = webView.url ?: return@LaunchedEffect
@@ -809,7 +824,10 @@ fun WebViewContainer(
                     MediaSessionManager.onMediaEnded(context.applicationContext, tabId)
                 }
                 MediaSessionManager.unregisterWebView(tabId)
-                webViewRef?.let { removeDocumentStartScripts(it) }
+                webViewRef?.let {
+                    removeDocumentStartScripts(it)
+                    UserScriptManager.unregisterWebView(it)
+                }
                 webViewRef?.apply {
                     if (this is PersistentWebView) {
                         this.allowBackgroundPlayback = false
@@ -864,6 +882,14 @@ fun WebViewContainer(
                             viewModel.onWebScroll(deltaY, scrollY)
                         }
                         addJavascriptInterface(FeatherMediaBridge(ctx.applicationContext, tabId), "FeatherMediaBridge")
+                        addJavascriptInterface(
+                            FeatherUserScriptBridge(
+                                java.lang.ref.WeakReference(this),
+                                profileIdProvider = { currentProfileIdRef }
+                            ),
+                            UserScriptEngine.BRIDGE_NAME
+                        )
+                        UserScriptManager.registerWebView(this)
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -1635,7 +1661,8 @@ fun WebViewContainer(
                             customUserAgent = effectiveCustomUserAgent,
                             fingerprintSeed = effectiveFingerprintSeed,
                             webRtcProtectionEnabled = effectiveWebRtcProtection,
-                            isPrivate = isPrivate
+                            isPrivate = isPrivate,
+                            userScript = combinedUserScript
                         )
 
                         webViewRef = this

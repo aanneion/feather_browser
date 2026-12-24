@@ -47,6 +47,7 @@ fun BrowserMenuSheet(
     onOpenPrivacyShield: () -> Unit,
     onOpenClearData: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenUserScripts: (() -> Unit)? = null,
     onExitBrowser: () -> Unit,
     onDismiss: () -> Unit,
     onOpenReaderMode: (() -> Unit)? = null,
@@ -356,6 +357,17 @@ fun BrowserMenuSheet(
                     onOpenClearData()
                 }
             )
+
+            if (onOpenUserScripts != null) {
+                MenuItemRow(
+                    icon = Icons.Default.Code,
+                    title = "User Scripts",
+                    onClick = {
+                        onDismiss()
+                        onOpenUserScripts()
+                    }
+                )
+            }
 
             MenuItemRow(
                 icon = Icons.Default.Settings,
