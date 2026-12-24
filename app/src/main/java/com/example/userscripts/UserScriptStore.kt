@@ -804,6 +804,9 @@ class FeatherUserScriptBridge(
         }
     }
 
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() && it != "null" }
+
     private fun performCookieAction(
         requestId: String,
         action: String,
@@ -847,10 +850,8 @@ class FeatherUserScriptBridge(
                         )
                         val array = JSONArray()
                         for (cookie in UserScriptCookies.parseCookieHeader(header)) {
-                            if (details.optString("name").let {
-                                    it.isNotBlank() && it != cookie.name
-                                }
-                            ) continue
+                            val nameFilter = details.optStringOrNull("name")
+                            if (nameFilter != null && nameFilter != cookie.name) continue
                             // Android exposes name=value only. Attribute fields
                             // are null because the platform does not reveal
                             // them — never fabricate values here.
@@ -879,12 +880,12 @@ class FeatherUserScriptBridge(
                         else details.optLong("expirationDate").takeIf { it > 0 }
                         val cookieString = UserScriptCookies.buildSetCookie(
                             name = name,
-                            value = details.optString("value"),
-                            domain = details.optString("domain").takeIf { it.isNotBlank() },
-                            path = details.optString("path").takeIf { it.isNotBlank() },
+                            value = details.optStringOrNull("value") ?: "",
+                            domain = details.optStringOrNull("domain"),
+                            path = details.optStringOrNull("path"),
                             secure = details.optBoolean("secure"),
                             httpOnly = details.optBoolean("httpOnly"),
-                            sameSite = details.optString("sameSite").takeIf { it.isNotBlank() },
+                            sameSite = details.optStringOrNull("sameSite"),
                             expirationDateSeconds = expiration,
                             session = details.optBoolean("session")
                         )
@@ -902,7 +903,7 @@ class FeatherUserScriptBridge(
                             url,
                             UserScriptCookies.buildDeleteCookie(
                                 name = name,
-                                domain = details.optString("domain").takeIf { it.isNotBlank() },
+                                domain = details.optStringOrNull("domain"),
                                 path = details.optString("path").takeIf { it.isNotBlank() }
                             )
                         )
