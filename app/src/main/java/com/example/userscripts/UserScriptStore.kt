@@ -348,14 +348,28 @@ object UserScriptManager {
 
     // ---- bridge plumbing ----------------------------------------------------
 
-    fun registerWebView(webView: WebView) {
+    private val bridges = java.util.WeakHashMap<WebView, FeatherUserScriptBridge>()
+
+    fun registerWebView(webView: WebView, bridge: FeatherUserScriptBridge? = null) {
         liveWebViews.add(WeakReference(webView))
+        if (bridge != null) synchronized(bridges) { bridges[webView] = bridge }
+    }
+
+    /**
+     * Records the WebView's current URL from the main thread. Bridge methods
+     * run on the JavaBridge thread, where touching the WebView throws, so
+     * they read this snapshot instead of webView.url.
+     */
+    fun updatePageUrl(webView: WebView?, url: String?) {
+        if (webView == null || url.isNullOrBlank()) return
+        synchronized(bridges) { bridges[webView] }?.pageUrlSnapshot = url
     }
 
     fun unregisterWebView(webView: WebView) {
         synchronized(liveWebViews) {
             liveWebViews.removeAll { it.get() == null || it.get() === webView }
         }
+        synchronized(bridges) { bridges.remove(webView) }
     }
 
     /** Pushes a GM value change into every live tab. */
