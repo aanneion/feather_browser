@@ -158,7 +158,7 @@ Cookie access is gated twice: the script must declare `@grant GM_cookie`
 (the install review warns about it prominently), and Feather shows a native
 confirmation dialog the first time a script touches cookies on each site —
 exported cookies can carry your login session. A ready-made export script
-(file download + webhook) lives in
+(clipboard + webhook, JSON or Cookie-header text format) lives in
 [`docs/examples/cookie-export.user.js`](docs/examples/cookie-export.user.js).
 
 ---
