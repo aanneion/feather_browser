@@ -57,7 +57,7 @@ private const val DESKTOP_USER_AGENT =
  */
 internal fun desktopUserAgent(defaultUserAgent: String?): String {
     val major = defaultUserAgent
-        ?.let { Regex("Chrome/(\d+)").find(it)?.groupValues?.get(1) }
+        ?.let { Regex("Chrome/(\\d+)").find(it)?.groupValues?.get(1) }
         ?: return DESKTOP_USER_AGENT
     return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "Chrome/$major.0.0.0 Safari/537.36"
@@ -65,18 +65,15 @@ internal fun desktopUserAgent(defaultUserAgent: String?): String {
 
 /**
  * Client hints must agree with the UA: without this, Sec-CH-UA-Mobile stays
- * ?1 and Sec-CH-UA-Platform stays "Android" under a desktop UA. Resets to
- * the WebView default when desktop mode is off.
+ * ?1 and Sec-CH-UA-Platform stays "Android" under a desktop UA. The API
+ * has no reset-to-default, so turning desktop off restores mobile/Android
+ * hints explicitly.
  */
 private fun applyUserAgentMetadata(settings: WebSettings, desktop: Boolean, defaultUserAgent: String?) {
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
     try {
-        if (!desktop) {
-            WebSettingsCompat.setUserAgentMetadata(settings, null)
-            return
-        }
         val major = defaultUserAgent
-            ?.let { Regex("Chrome/(\d+)").find(it)?.groupValues?.get(1) } ?: "128"
+            ?.let { Regex("Chrome/(\\d+)").find(it)?.groupValues?.get(1) } ?: "128"
         val metadata = androidx.webkit.UserAgentMetadata.Builder()
             .setBrandVersionList(
                 listOf(
@@ -86,12 +83,12 @@ private fun applyUserAgentMetadata(settings: WebSettings, desktop: Boolean, defa
                         .setBrand("Google Chrome").setMajorVersion(major).setFullVersion("$major.0.0.0").build()
                 )
             )
-            .setPlatform("Linux")
+            .setPlatform(if (desktop) "Linux" else "Android")
             .setPlatformVersion("")
-            .setArchitecture("x86")
-            .setBitness(64)
+            .setArchitecture(if (desktop) "x86" else "")
+            .setBitness(if (desktop) 64 else 0)
             .setModel("")
-            .setMobile(false)
+            .setMobile(!desktop)
             .build()
         WebSettingsCompat.setUserAgentMetadata(settings, metadata)
     } catch (t: Throwable) {
@@ -180,7 +177,8 @@ private fun installDocumentStartScripts(
     customUserAgent: String?,
     fingerprintSeed: Long,
     webRtcProtectionEnabled: Boolean,
-    isPrivate: Boolean
+    isPrivate: Boolean,
+    isDesktopMode: Boolean = false
 ) {
     val oldHandlers = documentStartHandlers[webView]?.toList().orEmpty()
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
