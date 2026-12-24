@@ -50,6 +50,78 @@ import com.example.browser.HttpsMode
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+/**
+ * Desktop UA carrying the installed WebView's Chrome major version, so it
+ * does not go stale (the hardcoded fallback was Chrome/128). A desktop UA
+ * claiming a years-old Chrome is itself a fingerprinting tell.
+ */
+internal fun desktopUserAgent(defaultUserAgent: String?): String {
+    val major = defaultUserAgent
+        ?.let { Regex("Chrome/(\d+)").find(it)?.groupValues?.get(1) }
+        ?: return DESKTOP_USER_AGENT
+    return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/$major.0.0.0 Safari/537.36"
+}
+
+/**
+ * Client hints must agree with the UA: without this, Sec-CH-UA-Mobile stays
+ * ?1 and Sec-CH-UA-Platform stays "Android" under a desktop UA. Resets to
+ * the WebView default when desktop mode is off.
+ */
+private fun applyUserAgentMetadata(settings: WebSettings, desktop: Boolean, defaultUserAgent: String?) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+    try {
+        if (!desktop) {
+            WebSettingsCompat.setUserAgentMetadata(settings, null)
+            return
+        }
+        val major = defaultUserAgent
+            ?.let { Regex("Chrome/(\d+)").find(it)?.groupValues?.get(1) } ?: "128"
+        val metadata = androidx.webkit.UserAgentMetadata.Builder()
+            .setBrandVersionList(
+                listOf(
+                    androidx.webkit.UserAgentMetadata.BrandVersion.Builder()
+                        .setBrand("Chromium").setMajorVersion(major).setFullVersion("$major.0.0.0").build(),
+                    androidx.webkit.UserAgentMetadata.BrandVersion.Builder()
+                        .setBrand("Google Chrome").setMajorVersion(major).setFullVersion("$major.0.0.0").build()
+                )
+            )
+            .setPlatform("Linux")
+            .setPlatformVersion("")
+            .setArchitecture("x86")
+            .setBitness(64)
+            .setModel("")
+            .setMobile(false)
+            .build()
+        WebSettingsCompat.setUserAgentMetadata(settings, metadata)
+    } catch (t: Throwable) {
+        android.util.Log.w("FeatherWebView", "UserAgentMetadata override failed", t)
+    }
+}
+
+/**
+ * Desktop layout viewport: pages shipping <meta viewport width=device-width>
+ * otherwise stay at device width under a desktop UA. Force a desktop-width
+ * layout viewport (1280px) like desktop-site mode in Chrome for Android.
+ */
+private const val DESKTOP_VIEWPORT_SCRIPT = """
+(function() {
+  function apply() {
+    try {
+      var meta = document.querySelector('meta[name="viewport"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'viewport';
+        (document.head || document.documentElement).appendChild(meta);
+      }
+      meta.setAttribute('content', 'width=1280');
+    } catch (e) {}
+  }
+  apply();
+  document.addEventListener('DOMContentLoaded', apply);
+})();
+"""
+
 private fun isMediaSite(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     val host = try { Uri.parse(url).host?.lowercase() ?: "" } catch (e: Exception) { "" }
@@ -134,10 +206,17 @@ private fun installDocumentStartScripts(
     }
     // Always install per-profile seeded hardware anti-fingerprinting (Canvas, WebGL, AudioContext,
     // Battery, and WebRTC IP leak guard) so every profile & private session has an isolated hardware hash!
+    // Desktop mode must not contradict itself: navigator.platform /
+    // userAgentData / touch from a mobile preset under a desktop UA is a
+    // giveaway, so identity spoofing follows the desktop identity.
+    val effectivePreset = if (isDesktopMode) FingerprintPreset.LINUX_WORKSTATION else preset
     val shouldSpoofNavigator = !isPrivate &&
-        (preset != FingerprintPreset.DEFAULT || !customUserAgent.isNullOrBlank())
+        (isDesktopMode || preset != FingerprintPreset.DEFAULT || !customUserAgent.isNullOrBlank())
+    if (isDesktopMode) {
+        scripts += DESKTOP_VIEWPORT_SCRIPT to setOf("*")
+    }
     scripts += FingerprintScriptGenerator.generateInjectionScript(
-        preset = preset,
+        preset = effectivePreset,
         customUserAgent = customUserAgent,
         enableCanvasNoise = true,
         fingerprintSeed = fingerprintSeed,
@@ -581,7 +660,7 @@ fun WebViewContainer(
                 }
                 is WebViewAction.SetDesktopMode -> {
                     val ua = when {
-                        action.enabled -> DESKTOP_USER_AGENT
+                        action.enabled -> desktopUserAgent(defaultUserAgent)
                         !currentCustomUserAgentState.isNullOrBlank() -> currentCustomUserAgentState
                         currentPresetState.userAgent.isNotBlank() -> currentPresetState.userAgent
                         else -> defaultUserAgent
@@ -589,6 +668,7 @@ fun WebViewContainer(
                     if (!ua.isNullOrBlank()) {
                         webView.settings.userAgentString = ua
                     }
+                    applyUserAgentMetadata(webView.settings, action.enabled, defaultUserAgent)
                     webView.reload()
                 }
                 is WebViewAction.FindAllAsync -> {
@@ -744,7 +824,8 @@ fun WebViewContainer(
         effectiveCustomUserAgent,
         effectiveFingerprintSeed,
         effectiveWebRtcProtection,
-        isPrivate
+        isPrivate,
+        isDesktopMode
     ) {
         val webView = webViewRef ?: return@LaunchedEffect
         if (supportsDocumentStart) {
@@ -759,7 +840,8 @@ fun WebViewContainer(
                 customUserAgent = effectiveCustomUserAgent,
                 fingerprintSeed = effectiveFingerprintSeed,
                 webRtcProtectionEnabled = effectiveWebRtcProtection,
-                isPrivate = isPrivate
+                isPrivate = isPrivate,
+                isDesktopMode = isDesktopMode
             )
         }
         val currentUrl = webView.url ?: return@LaunchedEffect
@@ -780,10 +862,13 @@ fun WebViewContainer(
                 webView.evaluateJavascript(YouTubeAdBlocker.getYouTubeAdBlockScript(), null)
             }
             val shouldSpoofNavigator = !isPrivate &&
-                (activePreset != FingerprintPreset.DEFAULT || !effectiveCustomUserAgent.isNullOrBlank())
+                (isDesktopMode || activePreset != FingerprintPreset.DEFAULT || !effectiveCustomUserAgent.isNullOrBlank())
+            if (isDesktopMode) {
+                webView.evaluateJavascript(DESKTOP_VIEWPORT_SCRIPT, null)
+            }
             webView.evaluateJavascript(
                 FingerprintScriptGenerator.generateInjectionScript(
-                    preset = activePreset,
+                    preset = if (isDesktopMode) FingerprintPreset.LINUX_WORKSTATION else activePreset,
                     customUserAgent = effectiveCustomUserAgent,
                     enableCanvasNoise = true,
                     fingerprintSeed = effectiveFingerprintSeed,
@@ -960,11 +1045,12 @@ fun WebViewContainer(
 
                             // Profile Fingerprint & User-Agent Configuration
                             userAgentString = when {
-                                isDesktopMode -> DESKTOP_USER_AGENT
+                                isDesktopMode -> desktopUserAgent(defaultUserAgent)
                                 !effectiveCustomUserAgent.isNullOrBlank() -> effectiveCustomUserAgent
                                 activePreset.userAgent.isNotBlank() -> activePreset.userAgent
                                 else -> defaultUserAgent ?: settings.userAgentString
                             }
+                            applyUserAgentMetadata(this, isDesktopMode, defaultUserAgent)
 
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 safeBrowsingEnabled = true
@@ -1635,7 +1721,8 @@ fun WebViewContainer(
                             customUserAgent = effectiveCustomUserAgent,
                             fingerprintSeed = effectiveFingerprintSeed,
                             webRtcProtectionEnabled = effectiveWebRtcProtection,
-                            isPrivate = isPrivate
+                            isPrivate = isPrivate,
+                            isDesktopMode = isDesktopMode
                         )
 
                         webViewRef = this
@@ -1668,7 +1755,7 @@ fun WebViewContainer(
                     }
 
                     val desiredUserAgent = when {
-                        isDesktopMode -> DESKTOP_USER_AGENT
+                        isDesktopMode -> desktopUserAgent(defaultUserAgent)
                         !effectiveCustomUserAgent.isNullOrBlank() -> effectiveCustomUserAgent
                         activePreset.userAgent.isNotBlank() -> activePreset.userAgent
                         else -> defaultUserAgent
@@ -1677,6 +1764,7 @@ fun WebViewContainer(
                         webView.settings.userAgentString != desiredUserAgent
                     ) {
                         webView.settings.userAgentString = desiredUserAgent
+                        applyUserAgentMetadata(webView.settings, isDesktopMode, defaultUserAgent)
                     }
 
                     // Keep web rendering synchronized with the active browser theme.
