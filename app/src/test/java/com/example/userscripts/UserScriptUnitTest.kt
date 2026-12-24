@@ -194,7 +194,7 @@ class UserScriptUnitTest {
             listOf(PreparedUserScript(id = 3, code = sample, token = "tok"))
         )!!
         assertFalse(js.contains("\\Q"))
-        assertTrue(js.contains("example\\.com"))
+        assertTrue(js.contains("example\\\\.com"))
         assertEquals("a\\.b\\*c", UserScriptMatcher.jsEscape("a.b*c"))
     }
 
