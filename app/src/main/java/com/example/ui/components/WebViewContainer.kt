@@ -614,6 +614,8 @@ fun WebViewContainer(
     val currentCustomUserAgentState by rememberUpdatedState(effectiveCustomUserAgent)
     val currentFingerprintSeed by rememberUpdatedState(effectiveFingerprintSeed)
     val currentWebRtcProtection by rememberUpdatedState(effectiveWebRtcProtection)
+    val currentEffectiveProfileId by rememberUpdatedState(effectiveProfileId)
+    val currentIsPrivate by rememberUpdatedState(isPrivate)
 
     var renderCrashCount by remember(tabId) { mutableStateOf(0) }
 
@@ -667,6 +669,26 @@ fun WebViewContainer(
                         webView.settings.userAgentString = ua
                     }
                     applyUserAgentMetadata(webView.settings, action.enabled, defaultUserAgent)
+                    // Install the new document-start generation synchronously,
+                    // before reloading. Waiting for the isDesktopMode effect
+                    // races this reload: the first navigation could still use
+                    // the previous generation (no desktop viewport script when
+                    // enabling, stale desktop viewport/identity when disabling),
+                    // so desktop layout only appeared after a manual refresh.
+                    installDocumentStartScripts(
+                        webView = webView,
+                        profileId = currentEffectiveProfileId,
+                        adBlockEnabled = currentAdBlockEnabled,
+                        backgroundPlayEnabled = currentEnableBackgroundPlay,
+                        sendPrivacySignals = currentSendPrivacySignals,
+                        hideCookieBanners = currentHideCookieBanners,
+                        preset = currentPresetState,
+                        customUserAgent = currentCustomUserAgentState,
+                        fingerprintSeed = currentFingerprintSeed,
+                        webRtcProtectionEnabled = currentWebRtcProtection,
+                        isPrivate = currentIsPrivate,
+                        isDesktopMode = action.enabled
+                    )
                     webView.reload()
                 }
                 is WebViewAction.FindAllAsync -> {
