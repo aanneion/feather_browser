@@ -689,7 +689,24 @@ fun WebViewContainer(
                         isPrivate = currentIsPrivate,
                         isDesktopMode = action.enabled
                     )
-                    webView.reload()
+                    // Explicit header map: reload() resends the previous
+                    // navigation's extra headers, so a privacy-signals-off
+                    // page would keep sending Sec-GPC/DNT after the toggle.
+                    val currentUrl = webView.url.orEmpty()
+                    if (currentUrl.startsWith("http://", ignoreCase = true) ||
+                        currentUrl.startsWith("https://", ignoreCase = true)
+                    ) {
+                        webView.loadUrl(
+                            currentUrl,
+                            if (currentSendPrivacySignals) {
+                                mapOf("Sec-GPC" to "1", "DNT" to "1")
+                            } else {
+                                emptyMap()
+                            }
+                        )
+                    } else {
+                        webView.reload()
+                    }
                 }
                 is WebViewAction.FindAllAsync -> {
                     if (action.query.isNotBlank()) {
